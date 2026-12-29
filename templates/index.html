@@ -1,75 +1,65 @@
 {% extends "base.html" %}
-{% block title %}DigitRescue — Restore. Recognize. Recover.{% endblock %}
-
+{% block title %}DigitRescue · Handwritten digit restoration{% endblock %}
 {% block content %}
-<section class="hero">
-  <h1 class="hero-title">Restore. Recognize. Recover.</h1>
-  <p class="lead">
-    DigitRescue removes noise, blur, fading, and stroke erasure from degraded 28x28 handwritten digits using a convolutional denoising autoencoder. A paired CNN classifier evaluates the original, classically filtered, and AI-restored digits side by side.
-  </p>
-  <div class="hero-actions">
-    <a class="btn btn-primary" href="{{ url_for('restoration') }}">Start Restoration</a>
-    <a class="btn btn-secondary" href="{{ url_for('performance') }}">View Test Metrics</a>
+<section class="intro">
+  <div class="intro-copy">
+    <span class="eyebrow">Handwriting restoration</span>
+    <h1>Bring digits<br><span>back to life.</span></h1>
+    <p class="lead">Recover missing strokes, remove noise and see how a neural network reads your handwriting before and after restoration.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="{{ url_for('restoration') }}">Open studio <span aria-hidden="true">→</span></a>
+      <a class="btn btn-secondary" href="{{ url_for('restoration', draw=1) }}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21l5-1L21 7a3 3 0 0 0-4-4L4 16zM14 6l4 4"/></svg>
+        Draw a digit
+      </a>
+    </div>
   </div>
-</section>
-
-<section class="section" aria-labelledby="strip-heading">
-  <h2 class="section-title" id="strip-heading">Before &amp; After on Real MNIST Test Digits</h2>
-  <p class="section-subtitle">
-    Generated directly from the trained autoencoder and CNN on held-out MNIST test samples across all five corruption types.
-  </p>
-
-  <div class="strip-grid">
-    {% for item in strip_items %}
-    <article class="strip-card card-interactive">
-      <div class="strip-card-label">{{ item.noise_label }} (Digit {{ item.true_digit }})</div>
-      <div class="strip-pair">
-        <div class="strip-thumb">
-          <img
-            class="pixel-art"
-            src="{{ url_for('static', filename=item.damaged_img) }}"
-            alt="Damaged MNIST digit {{ item.true_digit }} with {{ item.noise_label }}"
-          >
-          <span class="strip-caption">Damaged: {{ item.damaged_pred }} ({{ item.damaged_conf }}%)</span>
-        </div>
-        <div class="strip-thumb">
-          <img
-            class="pixel-art"
-            src="{{ url_for('static', filename=item.restored_img) }}"
-            alt="Autoencoder restored MNIST digit {{ item.true_digit }} from {{ item.noise_label }}"
-          >
-          <span class="strip-caption">Restored: {{ item.restored_pred }} ({{ item.restored_conf }}%)</span>
-        </div>
+  {% if strip_items %}
+  <div class="viewer" aria-label="Restoration examples">
+    <div class="viewer-head">
+      <span>MNIST test samples</span>
+      <div class="pager">
+        <button aria-label="Previous sample" data-move="-1">←</button>
+        <span id="position">01 / {{ '%02d'|format(strip_items|length) }}</span>
+        <button aria-label="Next sample" data-move="1">→</button>
       </div>
+    </div>
+    <div aria-live="polite">
+      {% for item in strip_items|reverse %}
+      <article class="sample" {% if not loop.first %}hidden{% endif %}>
+        <div class="pair">
+          {% for label, src, pred, conf in [('Damaged',item.damaged_img,item.damaged_pred,item.damaged_conf), ('AI restored',item.restored_img,item.restored_pred,item.restored_conf)] %}
+          <div class="frame">
+            <div class="raster"><img class="pixel-art" src="{{ url_for('static', filename=src) }}" alt="{{ label }} digit {{ item.true_digit }} with {{ item.noise_label }}"></div>
+            <span>{{ label }}</span>
+            <strong>Read as {{ pred }} <small>{{ conf }}%</small></strong>
+          </div>
+          {% endfor %}
+          <span class="transfer" aria-hidden="true">→</span>
+        </div>
+        <div class="viewer-foot">
+          <span>{{ item.noise_label }} · Digit {{ item.true_digit }}</span>
+          <a href="{{ url_for('restoration', sample=item.noise) }}">Try this sample ↗</a>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+<section class="home-method">
+  <div class="section-head"><h2 class="section-title">From input to prediction</h2><a href="{{ url_for('how_it_works') }}">How it works →</a></div>
+  <div class="steps-grid">
+    {% for name, desc, icon in [
+      ('Prepare the digit','Upload a scan or draw a number. The studio converts it to a 28 × 28 grayscale image.', 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M6 12h12'),
+      ('Restore the strokes','Compare a classical filter with an autoencoder trained to reconstruct damaged digits.', 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5'),
+      ('Compare predictions','See the top three predictions for each image and download the restored PNG.', 'M4 20V10m8 10V4m8 16v-7')
+    ] %}
+    <article class="card">
+      <div class="step-graphic"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>0{{ loop.index }}</div>
+      <h3 class="step-title">{{ name }}</h3><p class="step-text">{{ desc }}</p>
     </article>
     {% endfor %}
-  </div>
-</section>
-
-<section class="section" aria-labelledby="summary-heading">
-  <h2 class="section-title" id="summary-heading">How It Works</h2>
-  <div class="steps-grid">
-    <article class="card">
-      <span class="step-num">Step 1</span>
-      <h3 class="step-title">Normalize Input</h3>
-      <p class="step-text">
-        Uploaded PNG or JPEG images are decoded with OpenCV, converted to grayscale, inverted if dark-on-light, and formatted to 28x28 white-on-black pixels.
-      </p>
-    </article>
-    <article class="card">
-      <span class="step-num">Step 2</span>
-      <h3 class="step-title">Dual Restoration Branches</h3>
-      <p class="step-text">
-        A selected classical OpenCV filter runs as a baseline while the blind denoising autoencoder reconstructs clean strokes directly from the damaged input.
-      </p>
-    </article>
-    <article class="card">
-      <span class="step-num">Step 3</span>
-      <h3 class="step-title">CNN Recognition</h3>
-      <p class="step-text">
-        The same trained CNN classifies the original, classically preprocessed, and AI-restored digits, reporting top-3 softmax probabilities for each.
-      </p>
-    </article>
   </div>
 </section>
 {% endblock %}

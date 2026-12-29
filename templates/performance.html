@@ -3,10 +3,8 @@
 
 {% block content %}
 <header class="page-header">
-  <h1 class="page-title">Model Performance</h1>
-  <p class="lead">
-    Evaluation metrics read exclusively from CSV records in <code>results/</code> on the held-out MNIST test set ({{ perf.test_images }} test images). Missing records are marked "Not recorded".
-  </p>
+  <h1 class="page-title">Model performance</h1>
+  <p class="lead">Explore accuracy, reconstruction quality and training loss across {{ perf.test_images }} held-out MNIST images. Missing metrics are marked “Not recorded”.</p>
 </header>
 
 <section class="kpi-strip" aria-label="Summary metrics">

@@ -185,6 +185,7 @@ def create_app(base_dir: Path = BASE_DIR) -> Flask:
         return render_template(
             "restoration.html",
             active_page="restoration",
+            strip_items=load_strip_manifest(),
             damage_options=[
                 {"value": key, "label": info["label"], "filter": info["classical_filter"]}
                 for key, info in pipeline.DAMAGE_CATALOG.items()
