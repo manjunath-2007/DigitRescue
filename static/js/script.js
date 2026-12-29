@@ -11,6 +11,24 @@
     });
   }
 
+  const slides = Array.from(document.querySelectorAll(".sample"));
+  let current = 0;
+  document.querySelectorAll("[data-move]").forEach((button) => {
+    button.addEventListener("click", () => {
+      slides[current].hidden = true;
+      current = (current + Number(button.dataset.move) + slides.length) % slides.length;
+      slides[current].hidden = false;
+      const number = (n) => String(n).padStart(2, "0");
+      document.getElementById("position").textContent = number(current + 1) + " / " + number(slides.length);
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && primaryNav.classList.contains("is-open")) {
+      navToggle.click();
+      navToggle.focus();
+    }
+  });
+
   // 2. Restoration Studio logic
   const form = document.getElementById("restore-form");
   if (form) {
@@ -35,7 +53,7 @@
     const MAX_BYTES = 5 * 1024 * 1024;
     const ALLOWED_EXT = /\.(png|jpe?g)$/i;
     const PREVIEW_TIMEOUT_MS = 6000;
-    const DEFAULT_RUN_LABEL = "Run Restoration & Recognition";
+    const DEFAULT_RUN_LABEL = runBtn.textContent.trim();
     let activeFile = null;
     let activePreviewTimer = null;
     let uploadGeneration = 0;
@@ -193,7 +211,7 @@
         const opt = damageSelect.options[damageSelect.selectedIndex];
         const filterText = opt ? opt.getAttribute("data-filter") : "";
         filterDesc.textContent =
-          "Classical branch: " + filterText + ". The denoising autoencoder never sees this selection.";
+          "OpenCV uses " + filterText + ". The AI model works independently.";
       });
     }
 
@@ -223,7 +241,7 @@
     });
 
     dropzone.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
+      if (e.target === dropzone && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
         fileInput.click();
       }
@@ -256,6 +274,88 @@
         setFile(fileInput.files[0]);
       }
     });
+
+    // All three input paths go through the same validation and API.
+    const byId = (id) => document.getElementById(id);
+    const drawing = byId("drawing");
+    const pad = byId("pad");
+    const pen = pad.getContext("2d");
+    const keep = byId("keep");
+    const resetPad = () => {
+      pen.fillStyle = "#000";
+      pen.fillRect(0, 0, pad.width, pad.height);
+      keep.disabled = true;
+    };
+    const openPad = () => {
+      resetPad();
+      drawing.showModal();
+    };
+    byId("draw").addEventListener("click", openPad);
+    byId("erase").addEventListener("click", resetPad);
+    byId("cancel-draw").addEventListener("click", () => drawing.close());
+    pen.lineWidth = 26;
+    pen.lineCap = pen.lineJoin = "round";
+    pen.strokeStyle = "white";
+    function point(event) {
+      const box = pad.getBoundingClientRect();
+      return [(event.clientX - box.left) * pad.width / box.width,
+              (event.clientY - box.top) * pad.height / box.height];
+    }
+    pad.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      pad.setPointerCapture(e.pointerId);
+      const [x, y] = point(e);
+      pen.beginPath();
+      pen.moveTo(x, y);
+      pen.lineTo(x + 0.1, y);
+      pen.stroke();
+      keep.disabled = false;
+    });
+    pad.addEventListener("pointermove", (e) => {
+      if (!pad.hasPointerCapture(e.pointerId)) return;
+      pen.lineTo(...point(e));
+      pen.stroke();
+    });
+    keep.addEventListener("click", () => {
+      const digit = document.createElement("canvas");
+      digit.width = digit.height = 28;
+      const ctx = digit.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(pad, 0, 0, 28, 28);
+      digit.toBlob((blob) => {
+        if (blob) setFile(new File([blob], "handwriting.png", {type: "image/png"}));
+        else showError("Drawing could not be saved. Please try again.");
+        drawing.close();
+      });
+    });
+
+    async function loadSample(button) {
+      const version = ++uploadGeneration;
+      runBtn.disabled = true;
+      try {
+        const response = await fetch(button.querySelector("img").src);
+        if (!response.ok) throw new Error("Missing image");
+        const bytes = await response.blob();
+        if (version !== uploadGeneration) return;
+        damageSelect.value = button.dataset.sample;
+        damageSelect.dispatchEvent(new Event("change"));
+        syntheticCheckbox.checked = false;
+        setFile(new File([bytes], button.dataset.sample + ".png", {type: "image/png"}));
+      } catch {
+        if (version === uploadGeneration) {
+          clearSelectedFile();
+          showError("Could not load this sample. Try another or upload a digit.");
+        }
+      }
+    }
+    const query = new URLSearchParams(location.search);
+    document.querySelectorAll("[data-sample]").forEach((button) => {
+      button.addEventListener("click", () => loadSample(button));
+      if (query.get("sample") === button.dataset.sample) loadSample(button);
+    });
+    if (query.get("draw") === "1") openPad();
+    damageSelect.addEventListener("change", clearResults);
+    syntheticCheckbox.addEventListener("change", clearResults);
 
     function renderStageCard(prefix, data, imageSrcOverride) {
       document.getElementById("img-" + prefix).src = imageSrcOverride || data.image;
@@ -293,6 +393,7 @@
       e.preventDefault();
       clearError();
 
+      if (form.inert || runBtn.disabled) return;
       const err = validateClientFile(activeFile);
       if (err) {
         showError(err);
@@ -305,7 +406,9 @@
       formData.append("add_synthetic_damage", syntheticCheckbox.checked ? "true" : "false");
 
       runBtn.disabled = true;
-      runBtn.textContent = "Running...";
+      form.inert = true;
+      clearResults();
+      runBtn.textContent = "Restoring…";
       loadingBanner.hidden = false;
 
       try {
@@ -335,9 +438,11 @@
 
         downloadBtn.href = payload.download_url;
         resultsSection.hidden = false;
+        resultsSection.scrollIntoView({block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
       } catch (_err) {
         showError("Network error while communicating with the DigitRescue server.");
       } finally {
+        form.inert = false;
         loadingBanner.hidden = true;
         runBtn.textContent = DEFAULT_RUN_LABEL;
         runBtn.disabled = activeFile === null;
@@ -350,7 +455,7 @@
   if (perfJsonEl && typeof Chart !== "undefined") {
     const perf = JSON.parse(perfJsonEl.textContent || "{}");
     Chart.defaults.font.family = '"Inter", sans-serif';
-    Chart.defaults.color = "#5B606A";
+    Chart.defaults.color = "#525C73";
 
     const accCanvas = document.getElementById("accuracy-chart");
     if (accCanvas && Array.isArray(perf.accuracy_rows) && perf.accuracy_rows.length > 0) {
@@ -368,13 +473,13 @@
             {
               label: "Preprocessed (%)",
               data: perf.accuracy_rows.map((r) => (typeof r.preprocessed === "number" ? r.preprocessed : null)),
-              backgroundColor: "#5B606A",
+              backgroundColor: "#525C73",
               borderRadius: 4,
             },
             {
               label: "AI Restored (%)",
               data: perf.accuracy_rows.map((r) => (typeof r.restored === "number" ? r.restored : null)),
-              backgroundColor: "#0F766E",
+              backgroundColor: "#304BEB",
               borderRadius: 4,
             },
           ],
@@ -387,7 +492,7 @@
             y: {
               min: 75,
               max: 100,
-              grid: { color: "#E4E0D9" },
+              grid: { color: "#DFE3EF" },
               title: { display: true, text: "Accuracy (%)" },
             },
             x: { grid: { display: false } },
@@ -415,7 +520,7 @@
             {
               label: "Restored PSNR (dB)",
               data: perf.psnr_rows.map((r) => (typeof r.restored_psnr === "number" ? r.restored_psnr : null)),
-              backgroundColor: "#0F766E",
+              backgroundColor: "#304BEB",
               borderRadius: 4,
             },
           ],
@@ -427,7 +532,7 @@
           scales: {
             y: {
               beginAtZero: true,
-              grid: { color: "#E4E0D9" },
+              grid: { color: "#DFE3EF" },
               title: { display: true, text: "PSNR (dB)" },
             },
             x: { grid: { display: false } },
@@ -449,8 +554,8 @@
             {
               label: "Train Loss",
               data: perf.ae_history.map((r) => (typeof r.loss === "number" ? r.loss : null)),
-              borderColor: "#5B606A",
-              backgroundColor: "#5B606A",
+              borderColor: "#525C73",
+              backgroundColor: "#525C73",
               borderWidth: 2,
               pointRadius: 2,
               tension: 0.15,
@@ -458,8 +563,8 @@
             {
               label: "Validation Loss",
               data: perf.ae_history.map((r) => (typeof r.val_loss === "number" ? r.val_loss : null)),
-              borderColor: "#0F766E",
-              backgroundColor: "#0F766E",
+              borderColor: "#304BEB",
+              backgroundColor: "#304BEB",
               borderWidth: 2,
               pointRadius: 2,
               tension: 0.15,
@@ -472,7 +577,7 @@
           animation: { duration: 150 },
           scales: {
             y: {
-              grid: { color: "#E4E0D9" },
+              grid: { color: "#DFE3EF" },
               title: { display: true, text: "Binary Cross-Entropy Loss" },
             },
             x: { grid: { display: false } },
