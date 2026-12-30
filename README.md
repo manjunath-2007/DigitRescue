@@ -1,5 +1,9 @@
 # DigitRescue
 
+**[Open the live demo](https://digitrescue.onrender.com/)** · [Try the restoration studio](https://digitrescue.onrender.com/restoration)
+
+The first visit after a period of inactivity can take a moment while the free Render service starts up.
+
 **Restore. Recognize. Recover.**
 
 DigitRescue is a Flask web application for restoring and recognizing degraded 28x28 handwritten digits using two TensorFlow/Keras models: a convolutional denoising autoencoder (`digitrescue_autoencoder.keras`) and a convolutional digit classifier (`digitrescue_cnn.keras`).
