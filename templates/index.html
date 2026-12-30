@@ -51,9 +51,9 @@
   <div class="section-head"><h2 class="section-title">From input to prediction</h2><a href="{{ url_for('how_it_works') }}">How it works →</a></div>
   <div class="steps-grid">
     {% for name, desc, icon in [
-      ('Prepare the digit','Upload a scan or draw a number. The studio converts it to a 28 × 28 grayscale image.', 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M6 12h12'),
+      ('Prepare the digit','Draw, scan or photograph a digit or a spaced number. The studio prepares each digit at 28 × 28 pixels.', 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M6 12h12'),
       ('Restore the strokes','Compare a classical filter with an autoencoder trained to reconstruct damaged digits.', 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5'),
-      ('Compare predictions','See the top three predictions for each image and download the restored PNG.', 'M4 20V10m8 10V4m8 16v-7')
+      ('Compare predictions','See the top three predictions for each image and download the PNG or a PDF report.', 'M4 20V10m8 10V4m8 16v-7')
     ] %}
     <article class="card">
       <div class="step-graphic"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>0{{ loop.index }}</div>

@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!requirements-web.txt
+!*.py
+!models/
+models/*.tflite
+!static/
+!templates/
+!results/

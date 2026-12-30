@@ -978,3 +978,127 @@ main {
   .table-scroll {overflow-x:auto;}
   .data-table {min-width:500px;}
 }
+
+/* Appearance */
+#theme {
+  flex:0 0 36px; height:36px; border-radius:50%; border:1px solid var(--border);
+  display:grid; place-items:center; color:var(--text); background:var(--surface); cursor:pointer;
+}
+#theme:hover {color:var(--accent); border-color:currentColor}
+#theme .sun, [data-theme=dark] #theme .moon {display:none}
+[data-theme=dark] #theme .sun {display:block}
+@media(min-width:769px) {
+  #theme {order:1}
+  .head-action {order:2}
+  .site-nav {margin-inline:auto}
+}
+@media(max-width:768px) {#theme {margin-left:auto}}
+[data-theme=dark] {
+  color-scheme:dark;
+  --bg:#0c101b; --surface:#161c2a; --border:#313c52; --text:#f2f5ff;
+  --text-secondary:#bdc7de; --accent:#a4b6ff; --accent-hover:#ced7ff;
+  --error:#ffb9b9; --error-bg:#391e29; --error-border:#c45964;
+}
+[data-theme=dark] :is(.btn-primary,.head-action) {background:#3953ec;color:white;border-color:#3953ec}
+[data-theme=dark] :is(.btn-primary,.head-action):hover {background:#2b42cc}
+[data-theme=dark] :is(.upload-preview-box,.dropzone,.data-table th,.result-card-accent) {background:#1b243a}
+[data-theme=dark] .dropzone:hover {background:#222e4d}
+[data-theme=dark] :is(.kpi-strip .card,.viewer) {box-shadow:inset 0 0 0 1px var(--border)}
+[data-theme=dark] .top3-bar-track {background:#364059}
+[data-theme=dark] .diagram-wrap {background:white}
+[data-theme=dark] .form-select {color:var(--text);background-color:var(--surface)}
+
+/* Studio inputs */
+.input-tools,.sources,.pen-tools,.downloads,.chip-row,.modes,.sources button,.chip-row button {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.input-tools {justify-content:space-between;margin-bottom:16px}
+.sources {gap:17px}
+.sources button {gap:6px}
+.sources svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.modes {background:var(--bg); padding:4px; border-radius:10px; gap:2px}
+.modes button,.pen-tools button,.chip-row button {
+  border:1px solid var(--border); border-radius:7px; background:var(--surface);
+  padding:9px 13px; font:600 14px Inter,sans-serif; color:var(--text-secondary); cursor:pointer;
+}
+.modes button {border-color:transparent; background:transparent}
+.modes button[aria-pressed=true] {background:var(--surface); color:var(--accent); box-shadow:0 1px 4px #0c204521}
+.chip-row button:hover,.pen-tools button:hover {border-color:var(--accent)}
+.pen-tools button:disabled {opacity:.45;cursor:default}
+.pen-tools button[aria-pressed=true],#digits button[aria-pressed=true] {background:#304beb; color:white; border-color:#304beb}
+.chip-row:not(:empty) {margin:14px 0}
+.chip-row button {max-width:100%; overflow-wrap:anywhere; font-size:13px; padding:7px 10px}
+#queue button {display:block}
+#recent img {width:30px; border-radius:4px}
+#number-help {margin:0 0 14px}
+#strength-panel {padding:12px 3px 0;font-weight:600;font-size:14px}
+#level {float:right;color:var(--accent)}
+input[type=range] {accent-color:var(--accent); cursor:pointer}
+#strength {display:block; width:100%;margin:10px 0 0}
+.upload-preview-box img {width:min(260px,55vw)}
+#progress,#pipeline-summary,#error-banner {overflow-wrap:anywhere}
+#history {margin-top:22px;scroll-margin-top:20px}
+#history .studio-heading {margin-bottom:4px}
+#history .chip-row {margin-bottom:0}
+#drawing.wide {width:min(94vw,884px)}
+#camera-dialog {border:none; border-radius:18px; width:min(94vw,580px); padding:22px}
+dialog {background:var(--surface);color:var(--text)}
+dialog::backdrop {background:#090c18ab}
+#camera-dialog h2 {margin:0}
+#camera-dialog p {color:var(--text-secondary);font-size:14px}
+#camera-feed {width:100%;max-height:48vh;background:black;border-radius:12px}
+.pen-tools,.pad-actions {gap:8px; flex-wrap:wrap}
+.pen-tools {margin:12px 0;font-size:14px}
+.pen-tools button {font-size:13px; padding:8px 11px}
+.pen-tools label {display:flex;align-items:center;gap:10px;flex:1;min-width:140px}
+#brush {flex:1;min-width:60px;width:100%}
+#pad {background:#000}
+#drawing:not(.wide) #pad {width:min(280px,42vh)}
+#cancel-draw,#close-camera {margin-right:auto}
+
+/* Comparison and position picker */
+#results-heading {margin:0; font-size:clamp(34px,5vw,52px); line-height:1.14; letter-spacing:-.05em}
+#digits button {min-width:44px; justify-content:center; font-size:21px}
+.comparison-tool {
+  display:flex;align-items:center;justify-content:center;gap:clamp(28px,6vw,80px);
+  margin:18px 0 24px;background:#141822; color:white;border-radius:16px;
+  padding:28px; border:1px solid #303748;
+}
+.comparison-tool>div:last-child {max-width:36ch}
+.comparison-tool .eyebrow {color:#c6fa74}
+.comparison-tool .eyebrow:before {display:none}
+.comparison-tool h3 {font-size:28px;letter-spacing:-.045em;margin:8px 0}
+.comparison-tool p {color:#c6ccdc; margin:0 0 16px;font-size:15px}
+.comparison-tool strong {color:#c6fa74}
+.wipe {--split:50%;position:relative;flex:none;width:min(230px,58vw);aspect-ratio:1;background:black;border-radius:10px}
+.wipe img,.wipe input {position:absolute;inset:0;width:100%;height:100%;margin:0;border-radius:inherit}
+#before {clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+.wipe:after,.wipe span {content:"";position:absolute;left:var(--split);transform:translateX(-50%);pointer-events:none;background:#c6fa74}
+.wipe:after {width:2px;height:100%;top:0}
+.wipe span {border-radius:50%;top:calc(50% - 16px);width:32px;height:32px;text-align:center;color:#141822;line-height:32px;z-index:1}
+.wipe input {opacity:0;cursor:ew-resize;z-index:2;touch-action:pan-y}
+.wipe:focus-within {outline:2px solid #c6fa74; outline-offset:5px}
+.comparison-row {margin-top:15px}
+@media(prefers-reduced-motion:no-preference) {
+  .result-card {animation:reveal .32s ease-out backwards}
+  .result-card:nth-child(2) {animation-delay:.12s}
+  .result-card:nth-child(3) {animation-delay:.24s}
+  .top3-bar-fill {transform-origin:left;animation:fill-in .5s ease-out}
+  @keyframes reveal {from {opacity:0;transform:translateY(10px)}}
+  @keyframes fill-in {from {transform:scaleX(0)}}
+}
+@media(max-width:650px) {
+  .comparison-tool {flex-direction:column; padding:20px;gap:18px}
+  .comparison-tool h3 {font-size:22px}
+  .downloads .btn {padding:11px;font-size:13px}
+  .pen-tools button,.pad-actions .btn {padding:8px;font-size:13px}
+  #drawing,#camera-dialog {padding:16px}
+  .header-inner {gap:9px}
+  .brand {font-size:19px}
+  .brand img {width:30px;height:30px}
+  .modes {width:100%}
+  .modes button {flex:1;font-size:13px}
+  .sources {width:100%;justify-content:space-evenly}
+}
+
+#row-sample {margin-top:14px}

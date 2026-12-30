@@ -5,14 +5,25 @@
 <header class="page-header">
   <h1 class="page-title">Restoration studio</h1>
   <p class="lead">
-    Upload a single digit, draw one or try a damaged sample. Compare all three predictions side by side.
+    Draw, photograph or upload your handwriting. Compare the original with two ways to restore it.
   </p>
 </header>
 
 <section class="card" aria-label="Upload and restoration controls">
   <form id="restore-form" class="studio-controls" novalidate>
     <div>
-      <div class="studio-heading"><h2>Digit input</h2><button class="link-button" type="button" id="draw">Draw a digit ↗</button></div>
+      <div class="input-tools">
+        <div class="modes" role="group" aria-label="Input mode">
+          <button type="button" id="single" aria-pressed="true">One digit</button>
+          <button type="button" id="number" aria-pressed="false">Number</button>
+        </div>
+        <div class="sources">
+          <button class="link-button" type="button" id="draw"><svg viewBox="0 0 24 24"><path d="M3 21l5-1L21 7a3 3 0 0 0-4-4L4 16zM14 6l4 4"/></svg>Draw</button>
+          <button class="link-button" type="button" id="camera"><svg viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4v14H3Z"/><circle cx="12" cy="12.5" r="4"/></svg>Camera</button>
+        </div>
+      </div>
+      <p class="form-help" id="number-help" hidden>Write 2–10 digits in one row with a gap between each. Use a plain background.</p>
+      <input hidden id="take-photo" type="file" accept="image/*" capture="environment">
       <div
         id="dropzone"
         class="dropzone"
@@ -23,9 +34,9 @@
       >
         <div id="dropzone-empty">
           <svg width="32" height="32" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M3 15v5h18v-5"/></svg>
-          <p class="dropzone-title">Drop your image here</p>
-          <p class="dropzone-hint">PNG or JPEG · Up to 5 MB</p>
-          <label for="digit-file-input" class="btn btn-secondary">Choose image</label>
+          <p class="dropzone-title">Drop images here</p>
+          <p class="dropzone-hint">Up to 10 PNG or JPEG files · 5 MB each</p>
+          <label for="digit-file-input" class="btn btn-secondary">Choose images</label>
         </div>
 
         <div id="upload-preview-wrap" class="upload-preview-wrap" hidden>
@@ -41,13 +52,18 @@
 
         <input
           id="digit-file-input"
-          name="image"
+          name="image" multiple
           type="file"
           class="file-input-hidden"
           accept=".png,.jpg,.jpeg,image/png,image/jpeg"
         >
       </div>
+      <div id="queue" class="chip-row" aria-label="Selected images"></div>
       {% if strip_items %}
+      <button id="row-sample" type="button" class="link-button" hidden>
+        Try a sample number ↗
+        {% for item in strip_items %}<img hidden src="{{ url_for('static',filename=item.clean_img) }}" alt="">{% endfor %}
+      </button>
       <div class="presets">
         <span>Try a sample</span>
         {% for item in strip_items|reverse %}
@@ -78,6 +94,10 @@
             <span class="step-text">Simulate damage on a clean digit. Leave this off for images that are already damaged.</span>
           </span>
         </label>
+        <div id="strength-panel" hidden>
+          <label for="strength">Damage strength <output id="level" for="strength">100%</output></label>
+          <input id="strength" type="range" min="0" max="100" value="100">
+        </div>
       </div>
 
       <div>
@@ -90,73 +110,84 @@
 
   <div id="loading-banner" class="status-banner status-loading" role="status" aria-live="polite" hidden>
     <span class="spinner" aria-hidden="true"></span>
-    <span>Running OpenCV preprocessing, autoencoder restoration, and CNN classification...</span>
+    <span id="progress">Restoring images…</span>
   </div>
 
   <div id="error-banner" class="status-banner status-error" role="alert" hidden></div>
 </section>
 
+<section id="history" class="card" hidden>
+  <div class="studio-heading"><h2>Recent results</h2><button id="clear-history" class="link-button">Clear history</button></div>
+  <p class="form-help">Last 10 results on this page. Download before leaving or restarting the server.</p>
+  <div id="recent" class="chip-row"></div>
+</section>
+
 <section id="results-section" class="results-section" aria-labelledby="results-heading" hidden>
   <div class="results-meta">
     <div>
-      <h2 class="section-title" id="results-heading">Comparison Results</h2>
-      <p id="pipeline-summary" class="section-subtitle"></p>
+      <p class="eyebrow">Restored prediction</p>
+      <h2 id="results-heading" tabindex="-1"></h2>
+      <p id="pipeline-summary" class="form-help"></p>
     </div>
-    <a id="download-restored-btn" class="btn btn-primary" href="#" download>
-      Download Restored PNG
-    </a>
+    <div class="downloads">
+      <a id="download-report" class="btn btn-secondary" href="#" download>PDF report</a>
+      <a id="download-restored-btn" class="btn btn-primary" href="#" download>Download PNG</a>
+    </div>
   </div>
-
+  <div id="positions" hidden>
+    <p class="form-help">Faint or touching digits can be missed. Check the count and order. Choose a position to inspect its predictions.</p>
+    <div id="digits" class="chip-row"></div>
+  </div>
+  <div class="comparison-tool">
+    <div class="wipe">
+      <img id="after" class="pixel-art" alt="AI restoration">
+      <img id="before" class="pixel-art" alt="Input">
+      <span aria-hidden="true">↔</span>
+      <input type="range" id="split" value="50" aria-label="Percentage of input visible">
+    </div>
+    <div>
+      <span class="eyebrow" id="position-label">Before and after</span>
+      <h3>Slide to compare</h3>
+      <p>Drag the divider or use the arrow keys. The input is on the left and the restored digit is on the right.</p>
+      <strong id="change"></strong>
+    </div>
+  </div>
+  <p class="form-help">The bars show the model’s top three guesses for this digit. Confidence can be high even when the prediction is wrong.</p>
   <div class="comparison-row">
-    <article class="result-card" id="card-original">
-      <h3 class="result-card-title">Original Input</h3>
-      <div class="result-image-box">
-        <img id="img-original" class="pixel-art" src="" alt="Normalized 28x28 original digit input">
-      </div>
+    {% for name, title in [('original', 'Input'), ('preprocessed', 'Classical filter'), ('restored', 'AI restored')] %}
+    <article class="result-card {% if name == 'restored' %}result-card-accent{% endif %}" id="card-{{ name }}">
+      <h3 class="result-card-title">{{ title }}</h3>
+      <div class="result-image-box"><img id="img-{{ name }}" class="pixel-art" alt="{{ title }} digit"></div>
       <div class="prediction-block">
         <div class="prediction-row">
-          <span class="prediction-digit">Digit <span id="digit-original">-</span></span>
-          <span class="prediction-confidence">Model confidence: <span id="conf-original">-</span>%</span>
+          <span class="prediction-digit">Digit <span id="digit-{{ name }}"></span></span>
+          <span class="prediction-confidence"><span id="conf-{{ name }}"></span>% confidence</span>
         </div>
-        <p class="confidence-note">Model confidence is single-image softmax probability, not test accuracy.</p>
-        <ul id="top3-original" class="top3-list" aria-label="Top 3 probabilities for original input"></ul>
+        <ul id="top3-{{ name }}" class="top3-list" aria-label="Top predictions for {{ title }}"></ul>
       </div>
     </article>
-
-    <article class="result-card" id="card-preprocessed">
-      <h3 class="result-card-title">Classically Preprocessed</h3>
-      <div class="result-image-box">
-        <img id="img-preprocessed" class="pixel-art" src="" alt="Classically filtered 28x28 digit">
-      </div>
-      <div class="prediction-block">
-        <div class="prediction-row">
-          <span class="prediction-digit">Digit <span id="digit-preprocessed">-</span></span>
-          <span class="prediction-confidence">Model confidence: <span id="conf-preprocessed">-</span>%</span>
-        </div>
-        <p class="confidence-note">Model confidence is single-image softmax probability, not test accuracy.</p>
-        <ul id="top3-preprocessed" class="top3-list" aria-label="Top 3 probabilities for classically preprocessed image"></ul>
-      </div>
-    </article>
-
-    <article class="result-card result-card-accent" id="card-restored">
-      <h3 class="result-card-title">AI-Restored (Autoencoder)</h3>
-      <div class="result-image-box">
-        <img id="img-restored" class="pixel-art" src="" alt="Autoencoder AI-restored 28x28 digit">
-      </div>
-      <div class="prediction-block">
-        <div class="prediction-row">
-          <span class="prediction-digit">Digit <span id="digit-restored">-</span></span>
-          <span class="prediction-confidence">Model confidence: <span id="conf-restored">-</span>%</span>
-        </div>
-        <p class="confidence-note">Model confidence is single-image softmax probability, not test accuracy.</p>
-        <ul id="top3-restored" class="top3-list" aria-label="Top 3 probabilities for AI-restored image"></ul>
-      </div>
-    </article>
+    {% endfor %}
   </div>
 </section>
+<dialog id="camera-dialog" aria-labelledby="camera-title">
+  <h2 id="camera-title">Photograph handwriting</h2>
+  <p>Fill the frame with the digit or row. Leave a small margin on all sides.</p>
+  <video id="camera-feed" autoplay muted playsinline></video>
+  <p id="camera-status" role="status"></p>
+  <div class="pad-actions">
+    <button type="button" class="link-button" id="close-camera">Cancel</button>
+    <button type="button" class="btn btn-secondary" id="native-camera">Use photo</button>
+    <button type="button" class="btn btn-primary" id="capture" disabled>Capture</button>
+  </div>
+</dialog>
 <dialog id="drawing" aria-labelledby="draw-title">
   <h2 id="draw-title">Draw one digit</h2>
-  <p>Use your mouse or finger. Leave a margin around the digit.</p>
+  <p id="pad-hint">Use your mouse or finger. Leave a margin around the digit.</p>
+  <div class="pen-tools">
+    <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
+    <button id="rubber" aria-pressed="false">Eraser</button>
+    <label>Size <input type="range" id="brush" min="10" max="50" value="26"></label>
+  </div>
   <canvas width="280" height="280" id="pad" aria-label="Handwriting canvas"></canvas>
   <div class="pad-actions">
     <button type="button" class="link-button" id="cancel-draw">Cancel</button>
@@ -164,4 +195,7 @@
     <button type="button" class="btn btn-primary" id="keep" disabled>Use digit</button>
   </div>
 </dialog>
+{% endblock %}
+{% block scripts_extra %}
+<script src="{{ url_for('static', filename='js/studio.js') }}" defer></script>
 {% endblock %}
