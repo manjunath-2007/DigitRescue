@@ -1,5 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="10" fill="#304bfa"/>
-  <path fill="#fff" d="M16 7h8v9h9v8h-9v9h-8V24H7v-8h9z"/>
-  <path fill="#ccff63" d="M8 8h5v5H8zm19 19h5v5h-5z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>DigitRescue</title>
+  <defs>
+    <linearGradient id="blue" x2="0.75" y2="1">
+      <stop stop-color="#3c59ff"/>
+      <stop offset="0.55" stop-color="#304beb"/>
+      <stop offset="1" stop-color="#2036bd"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#blue)"/>
+  <path fill="#fff" fill-rule="evenodd" d="
+    M48 59C29 46 42 16 76 16C104 16 108 44 86 58
+    C114 74 95 110 60 110C27 110 15 78 48 59Z
+    M55 45C55 36 68 29 76 29C90 29 87 44 72 50C62 55 55 51 55 45Z
+    M46 85C46 76 60 66 71 66C90 66 90 85 70 92C56 98 46 93 46 85Z"/>
+  <path fill="#c6fa74" d="M16 104h8v8h-8zM24 96h8v8h-8zM32 88h9v9h-9z"/>
 </svg>
