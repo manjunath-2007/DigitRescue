@@ -17,6 +17,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 import pipeline
+from reports import comparison_pdf
 
 BASE_DIR = Path(__file__).resolve().parent
 RESULTS_DIR = BASE_DIR / "results"
@@ -40,19 +41,19 @@ class DownloadStore:
     """Thread-safe bounded in-memory store for restored PNG downloads."""
 
     def __init__(self, max_items: int = MAX_DOWNLOAD_CACHE) -> None:
-        self._items: OrderedDict[str, bytes] = OrderedDict()
+        self._items: OrderedDict[str, tuple[bytes, dict]] = OrderedDict()
         self._max_items = max_items
         self._lock = Lock()
 
-    def put(self, png_bytes: bytes) -> str:
+    def put(self, png_bytes: bytes, result: dict) -> str:
         token = uuid.uuid4().hex
         with self._lock:
-            self._items[token] = png_bytes
+            self._items[token] = (png_bytes, result.copy())
             while len(self._items) > self._max_items:
                 self._items.popitem(last=False)
         return token
 
-    def get(self, token: str) -> bytes | None:
+    def get(self, token: str) -> tuple[bytes, dict] | None:
         with self._lock:
             return self._items.get(token)
 
@@ -165,7 +166,7 @@ def create_app(base_dir: Path = BASE_DIR) -> Flask:
         template_folder=str(base_dir / "templates"),
         static_folder=str(base_dir / "static"),
     )
-    flask_app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+    flask_app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES + 65536  # Multipart headers
     flask_app.config["JSON_SORT_KEYS"] = False
 
     @flask_app.errorhandler(RequestEntityTooLarge)
@@ -252,30 +253,44 @@ def create_app(base_dir: Path = BASE_DIR) -> Flask:
 
         add_synthetic = request.form.get("add_synthetic_damage", "false").lower() in ("true", "1", "on", "yes")
 
+        mode = request.form.get("mode", "single")
+        strength = request.form.get("strength", "100")
+        if not strength.isascii() or not strength.isdecimal() or len(strength) > 3 or int(strength) > 100:
+            return jsonify({"error": "Strength must be a whole number from 0 to 100."}), 400
         try:
             result = pipeline.run_full_pipeline(
                 bundle=model_bundle,
                 raw_bytes=raw_bytes,
                 damage_type=damage_type,
                 add_synthetic_damage=add_synthetic,
+                mode=mode, strength=int(strength),
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
         png_bytes = result.pop("restored_download_bytes")
-        token = downloads.put(png_bytes)
+        token = downloads.put(png_bytes, result)
+        result["report_url"] = url_for("api_download", token=token, format="pdf")
         result["download_url"] = url_for("api_download", token=token)
-        return jsonify(result)
+        response = jsonify(result)
+        response.cache_control.no_store = True
+        return response
 
     @flask_app.route("/api/download/<token>")
     def api_download(token: str):
         if not token.isalnum() or len(token) != 32:
             return jsonify({"error": "Invalid download token."}), 400
 
-        png_bytes = downloads.get(token)
-        if png_bytes is None:
+        entry = downloads.get(token)
+        if entry is None:
             return jsonify({"error": "Restored image has expired. Please run restoration again."}), 404
 
+        png_bytes, result = entry
+        if request.args.get("format") == "pdf":
+            return Response(comparison_pdf(result), mimetype="application/pdf", headers={
+                "Content-Disposition": 'attachment; filename="digitrescue_comparison.pdf"',
+                "Cache-Control": "no-store",
+            })
         return Response(
             png_bytes,
             mimetype="image/png",

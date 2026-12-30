@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import base64
+import os
+from collections.abc import Callable
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image, ImageOps, UnidentifiedImageError
 from scipy.ndimage import gaussian_filter
-import tensorflow as tf
 
 
 DAMAGE_CATALOG: dict[str, dict[str, str]] = {
@@ -52,66 +56,118 @@ _CLAHE_MILD = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(4, 4))
 
 @dataclass(frozen=True)
 class ModelBundle:
-    cnn: tf.keras.Model
-    autoencoder: tf.keras.Model
+    cnn: Callable[[np.ndarray], np.ndarray]
+    autoencoder: Callable[[np.ndarray], np.ndarray]
     cnn_path: Path
     autoencoder_path: Path
 
 
 def resolve_model_paths(base_dir: Path) -> tuple[Path, Path]:
     """Locate CNN and Autoencoder model files under models/ or project root."""
+    extension = ".tflite" if os.getenv("DIGITRESCUE_LITE") == "1" else ".keras"
     candidates = [
         (base_dir / "models" / "digitrescue_cnn.keras", base_dir / "models" / "digitrescue_autoencoder.keras"),
         (base_dir / "digitrescue_cnn.keras", base_dir / "digitrescue_autoencoder.keras"),
     ]
     for cnn_p, ae_p in candidates:
+        cnn_p = cnn_p.with_suffix(extension)
+        ae_p = ae_p.with_suffix(extension)
         if cnn_p.exists() and ae_p.exists():
             return cnn_p, ae_p
 
-    missing = [str(p) for p in candidates[0] if not p.exists()]
+    missing = [str(p.with_suffix(extension)) for p in candidates[0] if not p.exists()]
     raise FileNotFoundError(
         "Required model file(s) missing: " + ", ".join(missing)
     )
 
 
+def _predictor(path: Path) -> Callable[[np.ndarray], np.ndarray]:
+    if path.suffix == ".keras":
+        import tensorflow as tf
+
+        model = tf.keras.models.load_model(path, compile=False)
+        return lambda batch: model(batch, training=False).numpy()
+
+    from ai_edge_litert.interpreter import Interpreter
+
+    interpreter = Interpreter(model_path=str(path), num_threads=1)
+    interpreter.allocate_tensors()
+    in_id = interpreter.get_input_details()[0]["index"]
+    out_id = interpreter.get_output_details()[0]["index"]
+    lock = Lock()
+
+    def predict(batch: np.ndarray) -> np.ndarray:
+        outputs = []
+        with lock:  # A LiteRT interpreter owns one shared set of tensor buffers.
+            for row in batch:
+                interpreter.set_tensor(in_id, row[None])
+                interpreter.invoke()
+                outputs.append(interpreter.get_tensor(out_id))
+        return np.concatenate(outputs)
+
+    return predict
+
+
 def load_models(base_dir: Path) -> ModelBundle:
-    """Load both Keras models once at application startup."""
+    """Load the selected inference runtime once at application startup."""
     cnn_path, ae_path = resolve_model_paths(base_dir)
-    try:
-        cnn = tf.keras.models.load_model(cnn_path)
-    except Exception as exc:
-        raise RuntimeError(f"Failed to load CNN model at {cnn_path}: {exc}") from exc
-    try:
-        autoencoder = tf.keras.models.load_model(ae_path)
-    except Exception as exc:
-        raise RuntimeError(f"Failed to load Autoencoder model at {ae_path}: {exc}") from exc
-    return ModelBundle(cnn=cnn, autoencoder=autoencoder, cnn_path=cnn_path, autoencoder_path=ae_path)
+    return ModelBundle(_predictor(cnn_path), _predictor(ae_path), cnn_path, ae_path)
 
 
 def decode_uploaded_image(raw_bytes: bytes) -> np.ndarray:
-    """Decode uploaded image bytes with OpenCV and convert to single-channel uint8 grayscale."""
+    """Decode a bounded PNG or JPEG and honor camera orientation."""
     if not raw_bytes:
         raise ValueError("Uploaded file is empty.")
 
-    arr = np.frombuffer(raw_bytes, dtype=np.uint8)
-    decoded = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
-    if decoded is None:
-        raise ValueError("File could not be decoded as a valid PNG or JPEG image.")
+    try:
+        with Image.open(BytesIO(raw_bytes), formats=("PNG", "JPEG")) as source:
+            if source.width * source.height > 16_000_000:
+                raise ValueError("Image is too large. Crop it to under 16 megapixels.")
+            source.thumbnail((2048, 2048))
+            img = ImageOps.exif_transpose(source)
+            if "A" in img.getbands() or "transparency" in img.info:
+                rgba = img.convert("RGBA")
+                img = Image.new("RGB", rgba.size, "white")
+                img.paste(rgba, mask=rgba.getchannel("A"))
+            return np.asarray(img.convert("L"))
+    except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise ValueError("File could not be decoded as a valid PNG or JPEG image.") from exc
 
-    if decoded.ndim == 2:
-        return decoded.astype(np.uint8)
 
-    if decoded.ndim == 3 and decoded.shape[2] == 4:
-        # Composite transparent PNGs onto white paper before converting to grayscale
-        bgr = decoded[:, :, :3].astype(np.float32)
-        alpha = decoded[:, :, 3:4].astype(np.float32) / 255.0
-        composited = bgr * alpha + 255.0 * (1.0 - alpha)
-        return cv2.cvtColor(np.clip(composited, 0, 255).astype(np.uint8), cv2.COLOR_BGR2GRAY)
-
-    if decoded.ndim == 3 and decoded.shape[2] >= 3:
-        return cv2.cvtColor(decoded[:, :, :3], cv2.COLOR_BGR2GRAY)
-
-    raise ValueError("Unsupported image channel format.")
+def split_number(gray: np.ndarray) -> tuple[list[np.ndarray], bool]:
+    """Split a single row on empty columns. Keep disconnected strokes in one column together."""
+    border = np.concatenate((gray[0], gray[-1], gray[:, 0], gray[:, -1]))
+    inverted = bool(np.median(border) > 127)
+    ink = 255 - gray if inverted else gray
+    if np.ptp(ink) < 15:
+        raise ValueError("No clear digits found. Increase the contrast and try again.")
+    _, mask = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    # Limit the mask size for phone photos before filtering isolated noise.
+    if max(mask.shape) > 1024:
+        scale = 1024 / max(mask.shape)
+        mask = cv2.resize(mask, (max(1, round(mask.shape[1]*scale)), max(1, round(mask.shape[0]*scale))))
+        ink = cv2.resize(ink, (mask.shape[1], mask.shape[0]))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    if n < 2 or areas.max() < 5:
+        raise ValueError("No clear digits found. Try a closer crop.")
+    keep = np.r_[False, areas >= max(3, areas.max() * 0.035)]
+    mask = keep[labels]
+    edges = np.flatnonzero(np.diff(np.r_[False, mask.any(axis=0), False]))
+    boxes = []
+    for left, right in edges.reshape(-1, 2):
+        rows = np.flatnonzero(mask[:, left:right].any(axis=1))
+        boxes.append((left, right, rows[0], rows[-1]+1))
+    height = max(y2-y1 for _, _, y1, y2 in boxes)
+    boxes = [b for b in boxes if b[3]-b[2] >= height * 0.35]
+    if not 2 <= len(boxes) <= 10 or max(b[2] for b in boxes) >= min(b[3] for b in boxes):
+        raise ValueError("Use one row of 2–10 digits with a clear space between each digit.")
+    digits = []
+    for left, right, top, bottom in boxes:
+        roi = np.s_[top:bottom, left:right]
+        crop = np.where(mask[roi], ink[roi], 0)
+        digits.append(center_digit(crop))
+    return digits, inverted
 
 
 def prepare_digit(gray: np.ndarray) -> tuple[np.ndarray, bool]:
@@ -137,7 +193,12 @@ def prepare_digit(gray: np.ndarray) -> tuple[np.ndarray, bool]:
         return cv2.resize(img, (28, 28), interpolation=cv2.INTER_AREA), inverted
 
     x, y, w, h = cv2.boundingRect(points)
-    digit = img[y : y + h, x : x + w]
+    return center_digit(img[y : y + h, x : x + w]), inverted
+
+
+def center_digit(digit: np.ndarray) -> np.ndarray:
+    """Scale a foreground crop to fit a centered 20-pixel box."""
+    h, w = digit.shape
     scale = 20.0 / max(w, h)
     new_w = max(1, int(round(w * scale)))
     new_h = max(1, int(round(h * scale)))
@@ -147,17 +208,19 @@ def prepare_digit(gray: np.ndarray) -> tuple[np.ndarray, bool]:
     x_offset = (28 - new_w) // 2
     y_offset = (28 - new_h) // 2
     canvas[y_offset : y_offset + new_h, x_offset : x_offset + new_w] = digit_resized
-    return canvas, inverted
+    return canvas
 
 
 def apply_synthetic_damage(
-    image_u8: np.ndarray, damage_type: str, seed: int | None = None
+    image_u8: np.ndarray, damage_type: str, seed: int | None = None, strength: int = 100
 ) -> tuple[np.ndarray, str]:
-    """Apply notebook-exact synthetic corruption to a 28x28 uint8 digit image."""
+    """Blend the original with notebook-strength damage at the requested percentage."""
     applied = "gaussian" if damage_type == "unknown" else damage_type
     if applied not in DAMAGE_CATALOG:
         raise ValueError(f"Unsupported damage type: {damage_type}")
 
+    if not 0 <= strength <= 100:
+        raise ValueError("Strength must be between 0 and 100.")
     rng = np.random.default_rng(seed)
     x = image_u8.astype(np.float32) / 255.0
 
@@ -187,9 +250,10 @@ def apply_synthetic_damage(
                 top = max(0, int(ys[k]) - h // 2)
                 left = max(0, int(xs[k]) - w // 2)
                 out[top : top + h, left : left + w] = 0
-        return out, applied
-
-    return np.clip(x * 255.0, 0.0, 255.0).astype(np.uint8), applied
+    if applied != "erasure":
+        out = np.clip(x * 255.0, 0.0, 255.0).astype(np.uint8)
+    weight = strength / 100
+    return cv2.addWeighted(image_u8, 1-weight, out, weight, 0), applied
 
 
 def preprocess_classical(image_u8: np.ndarray, damage_type: str) -> np.ndarray:
@@ -210,17 +274,8 @@ def preprocess_classical(image_u8: np.ndarray, damage_type: str) -> np.ndarray:
     raise ValueError(f"Unsupported damage type: {damage_type}")
 
 
-def restore_with_autoencoder(ae_model: tf.keras.Model, image_u8: np.ndarray) -> np.ndarray:
-    """Restore a 28x28 uint8 damaged image using the Denoising Autoencoder."""
-    x = (image_u8.astype(np.float32) / 255.0).reshape(1, 28, 28, 1)
-    restored = ae_model.predict(x, verbose=0)[0, :, :, 0]
-    return np.clip(restored * 255.0, 0.0, 255.0).astype(np.uint8)
-
-
-def predict_digit(cnn_model: tf.keras.Model, image_u8: np.ndarray) -> dict[str, Any]:
-    """Run the CNN classifier on a 28x28 uint8 image and return top-1 and top-3 probabilities."""
-    x = (image_u8.astype(np.float32) / 255.0).reshape(1, 28, 28, 1)
-    probs = cnn_model.predict(x, verbose=0)[0]
+def summarize_prediction(probs: np.ndarray) -> dict[str, Any]:
+    """Return the top three CNN scores for one digit."""
     top_indices = np.argsort(probs)[::-1][:3]
     top_digit = int(top_indices[0])
     return {
@@ -258,46 +313,48 @@ def run_full_pipeline(
     damage_type: str,
     add_synthetic_damage: bool = False,
     seed: int | None = None,
+    mode: str = "single",
+    strength: int = 100,
 ) -> dict[str, Any]:
-    """Execute normalization, optional synthetic damage, classical branch, AE restoration, and CNN predictions."""
-    if damage_type not in DAMAGE_CATALOG:
-        raise ValueError(f"Invalid damage type '{damage_type}'.")
-
+    """Prepare one batch per network for the entire image."""
+    if damage_type not in DAMAGE_CATALOG or mode not in ("single", "number"):
+        raise ValueError("Unsupported damage type or input mode.")
     gray = decode_uploaded_image(raw_bytes)
-    normalized, inverted = prepare_digit(gray)
-
-    applied_synthetic = None
-    if add_synthetic_damage:
-        original_for_models, applied_synthetic = apply_synthetic_damage(
-            normalized, damage_type, seed=seed
-        )
+    if mode == "number":
+        digits, inverted = split_number(gray)
     else:
-        original_for_models = normalized
-
-    preprocessed = preprocess_classical(original_for_models, damage_type)
-    restored = restore_with_autoencoder(bundle.autoencoder, original_for_models)
-
-    pred_original = predict_digit(bundle.cnn, original_for_models)
-    pred_preprocessed = predict_digit(bundle.cnn, preprocessed)
-    pred_restored = predict_digit(bundle.cnn, restored)
-
-    return {
-        "damage_type": damage_type,
+        digit, inverted = prepare_digit(gray)
+        digits = [digit]
+    applied = None
+    if add_synthetic_damage:
+        for i, digit in enumerate(digits):
+            digits[i], applied = apply_synthetic_damage(
+                digit, damage_type, None if seed is None else seed+i, strength
+            )
+    originals = np.stack(digits)
+    filtered = np.stack([preprocess_classical(d, damage_type) for d in digits])
+    inputs = originals[..., None].astype(np.float32) / 255
+    restored = bundle.autoencoder(inputs)[..., 0]
+    restored = np.clip(restored * 255, 0, 255).astype(np.uint8)
+    stages = {"original": originals, "preprocessed": filtered, "restored": restored}
+    batch = np.concatenate(list(stages.values()))[..., None].astype(np.float32) / 255
+    scores = bundle.cnn(batch).reshape(3, len(digits), 10)
+    items = [
+        {name: {"image": encode_png_data_url(images[i]), **summarize_prediction(scores[j, i])}
+         for j, (name, images) in enumerate(stages.items())}
+        for i in range(len(digits))
+    ]
+    result = {
+        "mode": mode, "damage_type": damage_type,
         "damage_label": DAMAGE_CATALOG[damage_type]["label"],
         "classical_filter": DAMAGE_CATALOG[damage_type]["classical_filter"],
-        "inverted": inverted,
-        "synthetic_damage_applied": applied_synthetic,
-        "original": {
-            "image": encode_png_data_url(original_for_models, upscale=8),
-            **pred_original,
-        },
-        "preprocessed": {
-            "image": encode_png_data_url(preprocessed, upscale=8),
-            **pred_preprocessed,
-        },
-        "restored": {
-            "image": encode_png_data_url(restored, upscale=8),
-            **pred_restored,
-        },
-        "restored_download_bytes": encode_png_bytes(restored, upscale=10),
+        "inverted": inverted, "synthetic_damage_applied": applied,
+        "strength": strength if applied else 0,
+        "prediction": "".join(str(it["restored"]["digit"]) for it in items),
+        "restored_download_bytes": encode_png_bytes(np.hstack(restored)),
     }
+    if mode == "single":
+        result.update(items[0])  # Preserve the original API contract.
+    else:
+        result["digits"] = items
+    return result
